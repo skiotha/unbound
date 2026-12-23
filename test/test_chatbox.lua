@@ -96,12 +96,25 @@ describe("ChatBox", function()
             expect(WowStub.printed[1]).toContain("Alt+Up")
         end)
 
+        it("sends long party messages as party, in the box's language, and reports refusals", function()
+            local box = WowStub.newChatEditBox({ text = longText(2), chatType = "PARTY", languageID = 35 })
+            WowStub.sendText(box)
+            expect(sentTexts()).toEqual(ns.SplitText(longText(2)))
+            for _, message in ipairs(WowStub.sent) do
+                expect({ message[2], message[3] }).toEqual({ "PARTY", 35 })
+            end
+            expect(box.history).toEqual({ "/p " .. longText(2) })
+            WowStub.fireEvent("CHAT_MSG_SYSTEM", ERR_CHAT_THROTTLED)
+            WowStub.runTimers()
+            expect(WowStub.printed[1]).toContain("refused 1 of 2")
+        end)
+
         it("keeps long text in other chat types unsent", function()
-            local box = WowStub.newChatEditBox({ text = longText(2), chatType = "PARTY" })
+            local box = WowStub.newChatEditBox({ text = longText(2), chatType = "YELL" })
             WowStub.sendText(box)
             expect(#WowStub.sent).toEqual(0)
-            expect(box.history).toEqual({ "/p " .. longText(2) })
-            expect(WowStub.printed[1]).toContain("say, emote and whispers")
+            expect(box.history).toEqual({ "/y " .. longText(2) })
+            expect(WowStub.printed[1]).toContain("say, emote, party and whispers")
         end)
 
         it("keeps text the splitter rejects and reports the error", function()

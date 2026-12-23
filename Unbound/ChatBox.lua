@@ -26,7 +26,7 @@ local RESTRICTION_INACTIVE = restrictionStates.Inactive or 0
 local active = false
 local restrictions = {}  -- [restrictionType] = true while a non-combat restriction is on
 local liftedBoxes = {}   -- [editBox] = { maxBytes, maxLetters, visibleBytes } before lifting
-local refusalWatch       -- { sent, refused, token } until the window after a say/emote burst closes
+local refusalWatch       -- { sent, refused, token } until the window after a say, emote or party burst closes
 local whisperWatches = {} -- one per whisper burst, oldest first, until it's reported
 
 -- Chat box limits -------------------------------------------------------------
@@ -150,8 +150,8 @@ end
 
 -- System lines ----------------------------------------------------------------
 
--- A throttle line goes to a say/emote burst while its short window is open: refusals
--- of that burst arrive right away, while whisper outcomes can come much later.
+-- A throttle line goes to a say, emote or party burst while its short window is open:
+-- refusals of that burst arrive right away, while whisper outcomes can come much later.
 local function onSystemMessage(text)
     if issecretvalue(text) then return end
     if text == ERR_CHAT_THROTTLED then
@@ -183,7 +183,7 @@ local function keepMessage(plan)
             plan.count, plan.cap)
     end
     if plan.reason == "chatType" then
-        return "Not sent: long text is only split in say, emote and whispers for now."
+        return "Not sent: long text is only split in say, emote, party and whispers for now."
     end
     return "Not sent: " .. plan.error
 end

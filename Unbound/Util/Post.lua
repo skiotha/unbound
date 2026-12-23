@@ -3,8 +3,9 @@ local addonName, ns = ...
 local find = string.find
 
 -- Most chunks one Enter sends, per chat type that Unbound splits. Whispers get a small
--- cap: check 10 delivered only 10 of 20 promptly.
-local CHUNK_CAPS = { SAY = 8, EMOTE = 8, WHISPER = 4 }
+-- cap: check 10 delivered only 10 of 20 promptly. Party took 20 in a rested burst
+-- (check 14), but keeps say's cap.
+local CHUNK_CAPS = { SAY = 8, EMOTE = 8, PARTY = 8, WHISPER = 4 }
 
 -- Decides what happens to a post on Enter. Returns one of:
 --   { action = "pass" }                          Blizzard sends it as usual

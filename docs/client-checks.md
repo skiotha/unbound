@@ -404,9 +404,9 @@ than treating them as refused. Do not escalate to a larger burst.
 
 ### Deferred: party chat
 
-TODO: when a group is available, prepare a party-aware watcher and test party pacing
-and its interaction with say/emote. The current watcher does not register party echo
-events. No group testing is needed for round 10.
+The party probes are in [check 14](#14-party-limits), run with another player. Use
+that check's separate watcher: `UBT` does not register party echo events. No group
+testing is needed for round 10 itself.
 
 Answers: recovery at the sampled SAY intervals, and the observed delivery and refusal
 timing of one self-whisper burst. These checks do not prove an exact reset mechanism
@@ -612,6 +612,213 @@ Check BugSack and `taint.log` as in check 12.
 
 Answers: whether 0.4 passes its gate, the name format in whisper echoes and in the
 "No player named" line, and how a 4-piece whisper behaves after other whispers.
+
+## 14. Party limits
+
+The deferred party part of check 10, before building stage 0.5. These probes send
+directly through the API; they do not enable long party posts in Unbound. Use a
+quiet spot outdoors, out of combat, in a normal party with one willing player.
+Stay nearby and use characters who understand the sender's default language, so both
+can read the say, emote and party messages. Keep Total RP 3 and your usual addons loaded.
+
+Only one player runs the sender below. The other watches the received messages and
+notes their order, missing numbers and delays; they don't need Unbound or the helper.
+Don't send unrelated chat during a trial, including whispers. A throttle line has no
+message ID, so other sends would make its count ambiguous.
+
+### Setup
+
+`/reload`, then enable `taintLog` and check BugSack as in "Before you start". Paste
+these ten lines in order, once per reload. They are temporary test helpers, separate
+from the addon. If any line raises an error, stop and keep it rather than running
+an incomplete setup. The watcher handles both party echo events, matches your GUID
+and exact test text, and counts each piece only once.
+
+The frame, followed by its events (an unavailable event reports an error):
+
+```
+/run local u={id=0,me=UnitGUID("player")}UBP=u u.f=CreateFrame("Frame")
+```
+
+```
+/run local u=UBP for e in("SAY EMOTE PARTY PARTY_LEADER SYSTEM"):gmatch("%S+")do local ok,err=pcall(u.f.RegisterEvent,u.f,"CHAT_MSG_"..e)assert(ok,err)end
+```
+
+The echo handler prints the event, piece number, bytes and elapsed seconds. Repeated
+echoes are printed again, but don't increase the total:
+
+```
+/run local u=UBP u.echo=function(e,m,g)if issecretvalue(g)or g~=u.me then return end local i=u.want[m]if not i then return end print("ubp echo",e,i,#m,GetTime()-u.t)if not u.seen[i]then u.seen[i]=true u.p=u.p+1 end end
+```
+
+The event handler ignores secret text and counts the exact throttle system line:
+
+```
+/run local u=UBP u.f:SetScript("OnEvent",function(_,e,m,...)if not u.t or issecretvalue(m)then return end if e=="CHAT_MSG_SYSTEM"then if m==ERR_CHAT_THROTTLED then u.d=u.d+1 end else u.echo(e,m,select(11,...))end end)
+```
+
+The numbered message includes a trial ID. Length `0` is just the label; `1` fills it
+to exactly 255 bytes. A new trial resets the counts and ignores older echoes:
+
+```
+/run local u=UBP u.m=function(i,n,L)return(("ubp%d:%d/%d"):format(u.id,i,n)..(" lorem ipsum dolor"):rep(15*L)):sub(1,255)end
+```
+
+```
+/run local u=UBP u.start=function(n)local t=GetTime()u.g=u.t and t-u.t or"-"u.id=u.id+1 u.t=t u.n=n u.p=0 u.d=0 u.want={}u.seen={}end
+```
+
+The send guard and single-piece sender:
+
+```
+/run UBP.check=function(n)assert(n>=1 and n<=20 and n%1==0,"Use 1-20 messages")assert(IsInGroup()and not IsInInstance()and not C_ChatInfo.InChatMessagingLockdown(),"Need a party outdoors, without lockdown")end
+```
+
+```
+/run local u=UBP u.send=function(i,n,L,c)local m=u.m(i,n,L)u.want[m]=i C_ChatInfo.SendChatMessage(m,c)end
+```
+
+The burst sender. A second chat type puts the second half of the messages in that
+type. It prints the gap in seconds since the previous burst (`-` for the first).
+All calls run on this Enter, never on a timer:
+
+```
+/run local u=UBP u.go=function(n,L,a,b)u.check(n)u.start(n)for i=1,n do u.send(i,n,L,b and i>n/2 and b or a)end print("ubp",u.id,n,a,b or"","submitted; gap",u.g)end
+```
+
+The manual snapshot, not a delivery guarantee:
+
+```
+/run local u=UBP u.report=function()assert(u.t,"Run a trial first")print("ubp",u.id,"elapsed",GetTime()-u.t,"echoes",u.p,"throttle lines",u.d,"no echo",u.n-u.p)end
+```
+
+### Trials
+
+**Rest** for at least 30 s with no outgoing chat before each independent trial.
+After a burst, take a snapshot at roughly 3 s, then at 12 and 30 s if anything has
+not echoed:
+
+```
+/run UBP.report()
+```
+
+Save the numbered messages and snapshots on the sender's side and the order on the
+receiver's side. `no echo` includes any refused pieces: it means no echo was observed,
+not proof that a message failed. If the echoes plus throttle lines still don't
+account for the burst at 30 s, or exceed its size, stop and keep the evidence.
+Don't overlap unresolved trials or resend missing text. Unexpected delays, reordering,
+errors, a silence warning or a disconnect also mean stop; don't try larger bursts.
+
+1. **Current-build safety.** Before the API probes, finish the deferred party part of
+   check 12.8: use check 12's post-opening line with `n,c=2,"/p "`. On the current
+   0.4 build, Enter sends nothing, Unbound explains that party isn't supported yet,
+   and Alt+Up brings the whole post back in Party mode. Press Escape.
+2. **Both roles.** After a rest, run:
+
+   ```
+   /run UBP.go(2,0,"PARTY")
+   ```
+
+   As leader, expect `CHAT_MSG_PARTY_LEADER`; as a member,
+   `CHAT_MSG_PARTY`. Swap leadership, rest and repeat. Both players should see
+   pieces 1 and 2, in order. Only the original sender runs the helper.
+3. **Proposed cap, full-length pieces.** After a rest:
+
+   ```
+   /run UBP.go(8,1,"PARTY")
+   ```
+
+   Both players should see all eight in order; each echo should show 255 bytes.
+   Rest, swap leadership and repeat. This checks an API burst, not Unbound's
+   splitter or pre-send hook.
+4. **Party-only limit.** After another rest, one bounded burst:
+
+   ```
+   /run UBP.go(20,0,"PARTY")
+   ```
+
+   Record prompt echoes, any later echoes, and throttle lines through the snapshots.
+   If all 20 arrive, don't escalate: that is enough to rule out a simple rested
+   15-message cap for this trial, not to call party unlimited.
+5. **Interaction with say/emote.** Each row is a separate rested trial of 20 short
+   messages: ten of the first type, then ten of the second.
+
+   | Command | Sends |
+   | ------- | ----- |
+   | `/run UBP.go(20,0,"SAY","PARTY")` | 10 say, then 10 party |
+   | `/run UBP.go(20,0,"PARTY","SAY")` | 10 party, then 10 say |
+   | `/run UBP.go(20,0,"EMOTE","PARTY")` | 10 emote, then 10 party |
+   | `/run UBP.go(20,0,"PARTY","EMOTE")` | 10 party, then 10 emote |
+
+   Keep the event names and piece numbers, not just totals. Fifteen echoes would
+   be consistent with a shared cap; twenty would rule out a simple shared cap of
+   fifteen for that burst. Neither establishes the complete throttle mechanism.
+6. **Two cap-sized posts close together.** Only if the earlier trials had no delayed
+   or unresolved outcomes. Rest, then send eight short party messages:
+
+   ```
+   /run UBP.go(8,0,"PARTY")
+   ```
+
+   If all eight echo before 2 s, run that line again at roughly 2 s. Otherwise skip
+   this trial; don't overlap outstanding sends. Record the second burst's outcome
+   as above. From a fresh rest, repeat the pair at roughly 12 s instead. Use
+   `UBP.report()` to check elapsed time if needed, and keep the actual gap printed
+   by the second burst. This tests the proposed eight-piece cadence, not an exact
+   reset boundary.
+
+Check BugSack and `taint.log` as in check 12. `/reload` removes `UBP` and its watcher.
+Keep the client build, sender's role, trial ID, gap, sender's echoes and receiver's
+order with the results.
+
+Answers: whether an eight-piece party burst is a reasonable cap; observed ordering,
+delays, refusals and interaction with say/emote; both party echo event names. Stage
+0.5's gate is [check 15](#15-long-party-messages). Step 1 expects Unbound 0.4: from 0.5
+on, the post is sent.
+
+## 15. Long party messages
+
+The gate for stage 0.5: Unbound 0.5.0 sends a long party message on one Enter, at
+most 8 messages, like a say. Same setup as check 12: Total RP 3 loaded, BugSack on,
+`taintLog` on, outdoors and out of combat. Form a normal party with one other player
+nearby, someone whose character reads your default language. They watch what arrives
+and in what order; they don't need Unbound. Wait about 15 s between posts. Party's own
+limit is unmeasured beyond a rested burst of 20.
+
+The posts come from check 12's line, with `c="/p "`: `n,c=2,"/p "`. Only the sender
+posts `ub…` text.
+
+1. `/reload`. `/ub` shows `v0.5.0`. Start this watcher, once. For every `ub…` party
+   message it prints the event (`PARTY` or `PARTY_LEADER`), the piece number, its bytes
+   and the time:
+
+   ```
+   /run local f=CreateFrame"Frame"f:RegisterEvent"CHAT_MSG_PARTY"f:RegisterEvent"CHAT_MSG_PARTY_LEADER"f:SetScript("OnEvent",function(_,e,t)local i=t:match"^ub(%d+)/"if i then print(e:sub(10),i,#t,GetTime())end end)
+   ```
+
+2. As leader, `n=2`. The box opens in Party mode with the post. Press Enter. Do both
+   players see `ub1/2` and `ub2/2`, in order? Does the watcher print `PARTY_LEADER`,
+   `1`, `255` and then `2`? Unbound itself prints nothing. Open the box and press
+   Alt+Up: is the post back, in Party mode? Escape. Then the same with `n=5` and `n=8`
+   (the cap, 2,047 bytes).
+3. Swap leadership. As a member, `n=2` and `n=8`. The watcher prints `PARTY`. Same
+   questions as step 2.
+4. Language. Pick your other language in the box's language menu, then `n=2`. Do both
+   pieces show that language? Switch back afterwards.
+5. Over the cap: `n=9` (2,303 bytes). Press Enter. Nothing is sent, and Unbound says
+   the post needs 9 messages and it sends at most 8. Open the box, Alt+Up: the post is
+   back in Party mode. Escape.
+6. Everyday chat. `/p ub short` goes out as usual, and Unbound says nothing. Open the
+   box and press Enter on nothing. Then `/reload` and post `n=2` once more. No errors
+   anywhere.
+7. Optional, outside a group. After the party disbands, `n=2` once more. The box opens
+   in Party mode. Press Enter: what does the client print, and how many times? Any Lua
+   error? Alt+Up has the post. Escape.
+
+Check BugSack and `taint.log` as in check 12.
+
+Answers: whether 0.5 passes its gate, both party echo event names under Unbound, and
+what a long party post does outside a group.
 
 ## Afterwards
 

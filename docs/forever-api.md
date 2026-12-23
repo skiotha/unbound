@@ -12,8 +12,10 @@ First round: 2026-11-05 (launch day), client `1.60.1.70790`, open world only, wi
 BugGrabber, BugSack and Total RP 3 loaded. Second to sixth rounds: later the same
 day, same setup (build not re-checked). The first run of the 0.3 gate (check 12),
 with Unbound 0.3.0, was the same day too, and its last three steps were rerun on
-2026-11-06. The 0.4 gate (check 13), with Unbound 0.4.0, ran on 2026-11-06. Results
-are filed under their topics below.
+2026-11-06. The 0.4 gate (check 13), with Unbound 0.4.0, ran on 2026-11-06. The party
+probes (check 14), with Unbound 0.4.0 and a second player, ran on 2026-11-07 (build not
+re-checked). The 0.5 gate (check 15), with Unbound 0.5.0 and a second player, ran on
+2026-12-23, client `1.60.1.71619`. Results are filed under their topics below.
 
 Still open:
 
@@ -25,8 +27,18 @@ Still open:
   the delay happens (client, server or another addon) remains untested. So does
   whether whispers to another player are paced like self-whispers: check 13.5 sent
   them only 2 to 4 at a time.
-- **TODO, deferred until group testing is possible:** whether party chat has a limit of
-  its own or shares the say/emote limit (check 10).
+- Party chat's own limit and recovery. Check 14 got 20 party messages through in a
+  rested burst, but its close pair of bursts (14.6) didn't run. Check 15 sent posts
+  of up to 8 pieces through Unbound in both roles, about 15 s apart.
+- What the client prints for a party message sent outside a group. Check 15.7 sent a
+  2-piece post there with no Lua error and kept it in the history, but the message
+  and how often it appeared weren't noted.
+- Battle.net whispers (`BN_WHISPER`): nothing checked yet. They have their own send
+  function, target and events, so whisper results don't carry over; see
+  [roadmap 0.6](roadmap.md#06-battlenet-whispers).
+- One whisper was reported out of order in daily use on 2026-11-07 (second piece
+  before first). The cause and whether a small inter-chunk delay helps are untested;
+  see the [pending cadence fix](roadmap.md#follow-up-quickfix-whisper-cadence).
 - Whether the server counts hyperlink markup in full. Chunks that count it in full
   arrive (check 12.5), but whether the server would take more is untested. Also
   untested: safe spacing between automatic sends.
@@ -36,7 +48,9 @@ Still open:
 - **Interface number: `16001`** (build line `1.60.x`). The number is
   major·10000 + minor·100 + patch. A `1.60.2` client would need `16002` in the TOC.
   **Confirmed**: on launch day `/dump GetBuildInfo()` printed `"1.60.1"`, `"70790"`,
-  `"Nov  3 2026"`, `16001`, and the AddOns list accepted the TOC.
+  `"Nov  3 2026"`, `16001`, and the AddOns list accepted the TOC. On 2026-12-23 it
+  printed `"1.60.1"`, `"71619"`, `"Dec 21 2026"`, `16001`: a newer build, same
+  interface number.
 - **Lua**: a subset of Lua 5.1. `/dump _VERSION` prints `"Lua 5.1"` (**confirmed**),
   and the patch level isn't exposed. Our tests run on stock 5.1.5. WoW's
   _environment_ differs: no file access, a cut-down `os`, extra globals
@@ -240,10 +254,18 @@ Still open:
   - **Confirmed** outdoors, in and out of combat: your own messages echo as
     `CHAT_MSG_SAY`, `CHAT_MSG_EMOTE` and `CHAT_MSG_WHISPER_INFORM`, with readable (not
     secret) text.
-  - In a party you lead, the echo is `CHAT_MSG_PARTY_LEADER`, not `CHAT_MSG_PARTY`.
+  - **Confirmed** (check 14.2, and with Unbound 0.5.0 in check 15): in a party you
+    lead, your own party messages echo as `CHAT_MSG_PARTY_LEADER`; as a member, as
+    `CHAT_MSG_PARTY`. The echo text equals the sent text byte for byte, 255-byte pieces
+    included (14.3), and the sender's GUID (the 12th payload value) was readable
+    outdoors. Each burst echoed in one frame, about 0.25–0.38 s after the send.
   - **Confirmed** (check 13.2): a whisper echo's text equals the sent text, byte for
     byte. Unbound matched every chunk by text and stayed quiet. The chunks of one burst
     echoed in the same frame (one `GetTime()` value).
+  - **Reported 2026-11-07**, after hours of ordinary use: a whisper's second piece
+    arrived before the first once. This was outside check 13; there is no captured
+    sender/receiver trace yet. A successful gate and all expected echoes do not
+    guarantee receiver ordering. A tiny send interval is proposed, not yet validated.
   - During chat lockdown those echoes are secret values (**verify** how that affects
     matching).
   - An addon's event frame can get a chat event before the chat window shows it
@@ -252,7 +274,7 @@ Still open:
     reason is that chat windows register their message events after addons load; that
     isn't checked in the source. A `/run` watcher registers later, so its lines come
     after the chat window's.
-- **Throttling**: **confirmed** outdoors (client-checks 8.5, 9 and 10). `SAY` and `EMOTE`
+- **Throttling**: **confirmed** outdoors (client-checks 8.5, 9, 10 and 14). `SAY` and `EMOTE`
   share one limit of **15 messages**, counted in messages, not bytes. Of 20 sent on one
   key press, the first 15 arrived every time: full-length or short, all in say or 10
   says then 10 emotes. For each of the rest the client printed a yellow system line:
@@ -299,7 +321,24 @@ Still open:
     the difference is untested.
   - In check 9, 10 says plus 10 self-whispers all arrived. That rules out a simple
     shared 15-message cap for that mixed burst, not all interaction between their
-    limits. It does not make whispers unlimited. Party-chat testing remains deferred.
+    limits. It does not make whispers unlimited.
+  - **Party** (check 14, 2026-11-07, outdoors, as a party member): a rested burst of 20
+    short party messages arrived whole and in order, with no system line, and so did 8
+    full-length ones. Rested mixed bursts of 10 + 10 arrived whole in all four tested
+    orders: say then party, party then say, emote then party, party then emote. So
+    party isn't counted in say/emote's 15, at least for these bursts, and has no
+    simple 15-message cap of its own. Its limit and recovery are unmeasured: 14.6's
+    second burst, 2 s or 12 s after the first, didn't run. With Unbound 0.5.0 (check
+    15), posts of 2, 5 and 8 pieces about 15 s apart arrived whole and in order for
+    both players, as leader and as member.
+  - **Across chat types, arrival order can differ from send order** (check 14.5). Each
+    mixed burst echoed in one frame, and each type kept its own order, but the types
+    interleaved in the sender's echoes. The other player was out of say range and saw
+    only the party messages, in order, so the receiver's mixed order is unchecked.
+    10 says then 10 party messages came back as say 1, party 11–20, say 2–10. 10 party
+    then 10 says came back as party 1–2, the says, then the rest of the party messages.
+    Emote then party went like say then party; party then emote kept the send order. A
+    post Unbound splits is one chat type, so this doesn't reorder its pieces.
   - **Check 10 helper correction:** the original immediate summary ran before chat
     events arrived, printing `0 ok, 0 limited` even when delivery or refusals followed.
     Its totals are invalid; the results above use the visible numbered messages,

@@ -47,32 +47,38 @@ the [project rules](../.github/copilot-instructions.md), under Chat & Forever Ru
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
 | What's confirmed and what's still open                             | [forever-api.md → Checked in game](forever-api.md#checked-in-game)                 |
 | Hardware events, 255 bytes, chat box limits, pre-send hook, echoes | [forever-api.md → Sending chat](forever-api.md#sending-chat)                       |
-| Throttling: 15 say/emote, recovery near 10 s, whisper delays       | [forever-api.md → Sending chat](forever-api.md#sending-chat) (Throttling)          |
+| Throttling: 15 say/emote, party apart, ~10 s recovery, whispers    | [forever-api.md → Sending chat](forever-api.md#sending-chat) (Throttling)          |
 | Lockdown and secret chat payloads                                  | [forever-api.md → Chat messaging lockdown](forever-api.md#chat-messaging-lockdown) |
 | Why earlier splitters broke chat in instances                      | [forever-api.md → Prior art](forever-api.md#prior-art)                             |
 | Bursts from one key press                                          | [client-checks 8](client-checks.md#8-many-full-length-chunks-from-one-key-press)   |
 | Limit and recovery measurements                                    | [client-checks 9](client-checks.md#9-how-fast-the-chat-limit-recovers)             |
 | Say recovery gaps and the whisper limit                            | [client-checks 10](client-checks.md#10-say-recovery-and-whisper-limit)             |
+| Party limits and mixed-channel probes                              | [client-checks 14](client-checks.md#14-party-limits)                               |
 
-Unknowns that shape later stages: dungeons and boss fights, party chat's limit, the
-exact say/emote recovery, where whisper delays come from, how the server counts
-hyperlink markup, and chat lockdown.
+Unknowns that shape later stages: dungeons and boss fights, party chat's own limit and
+recovery, the exact say/emote recovery, where whisper delays and occasional reordering
+come from, Battle.net whispers' limits, how the server counts hyperlink markup, and
+chat lockdown.
 
 ## Stages at a glance
 
-| Version | Stage             | Gist                                           | Gate                           |
-| ------- | ----------------- | ---------------------------------------------- | ------------------------------ |
-| 0.1     | Groundwork        | Scaffold, API notes, in-game checks            | Checks 1–10 (outdoors)         |
-| 0.2     | Splitter          | Cut text into safe chunks; pure Lua            | Unit tests, sample review      |
-| 0.3     | Say and emote     | Long say/emote on one Enter, outdoors          | Outdoor acceptance             |
-| 0.4     | Whispers          | Long whispers, usually 2–3 chunks              | Self and another player        |
-| 0.5     | Party             | Long party messages                            | Group check (deferred)         |
-| **1.0** | **First release** | 0.2–0.5 polished by daily use                  | Ordinary RP sessions           |
-| 1.1     | Send budget       | Count recent sends; don't hit the limit        | Mixed typed and split bursts   |
-| 1.2     | Long posts        | Tail waits for the next Enter; "wait N s" hint | 20–30 chunk post               |
-| 1.3     | Delivery tracking | Know which chunks arrived; return the rest     | Forced refusals, late whispers |
-| 1.4     | Settings          | `/ub` options in `UnboundDB`                   | Survive reload and restart     |
-| 1.5     | Dungeons          | Work in instances or stay off, proven clean    | Dungeon run and boss fight     |
+| Version | Stage               | Gist                                           | Gate                           |
+| ------- | ------------------- | ---------------------------------------------- | ------------------------------ |
+| 0.1     | Groundwork          | Scaffold, API notes, in-game checks            | Checks 1–10 (outdoors)         |
+| 0.2     | Splitter            | Cut text into safe chunks; pure Lua            | Unit tests, sample review      |
+| 0.3     | Say and emote       | Long say/emote on one Enter, outdoors          | Outdoor acceptance             |
+| 0.4     | Whispers            | Long whispers, usually 2–3 chunks              | Self and another player        |
+| 0.5     | Party               | Long party messages                            | In a group, both roles         |
+| 0.6     | Battle.net whispers | Long whispers to Battle.net friends            | With a Battle.net friend       |
+| **1.0** | **First release**   | 0.2–0.6 polished by daily use                  | Ordinary RP sessions           |
+| 1.1     | Send budget         | Count recent sends; don't hit the limit        | Mixed typed and split bursts   |
+| 1.2     | Long posts          | Tail waits for the next Enter; "wait N s" hint | 20–30 chunk post               |
+| 1.3     | Delivery tracking   | Know which chunks arrived; return the rest     | Forced refusals, late whispers |
+| 1.4     | Settings            | `/ub` options in `UnboundDB`                   | Survive reload and restart     |
+| 1.5     | Dungeons            | Work in instances or stay off, proven clean    | Dungeon run and boss fight     |
+
+Pending quickfix: [whisper cadence](#follow-up-quickfix-whisper-cadence), after a
+report of out-of-order pieces in ordinary use. It is not implemented yet.
 
 **Fully featured** means 1.1–1.5 are done. Stages under "Later, if wanted" are extras.
 
@@ -217,7 +223,8 @@ Long whispers, expected at 2–3 chunks, to Forever's two-part names.
 **Gate:** 2, 3 and cap-sized whispers to yourself and to another player. A whisper to
 an offline or misspelled name is reported, and the text is kept.
 
-Open: the cap's value? Battle.net whispers are a separate type (see "Later").
+Open: the cap's value? Battle.net whispers are a separate type (see
+[0.6](#06-battlenet-whispers)).
 
 Settled 2026-11-06: the cap is **4** (about 970 characters). Unbound watches a whisper
 burst for up to 30 s and prints only on a problem, in one line: pieces refused, pieces
@@ -257,25 +264,152 @@ Gate run 2026-11-06. **Passed:**
 > named …" line (see [forever-api.md](forever-api.md#sending-chat)). That's cosmetic,
 > and it's left as is for now.
 
+### Follow-up quickfix: whisper cadence
+
+**Pending, reported 2026-11-07:** after hours of use, a whisper's second piece arrived
+before its first on one occasion. The 0.4 gate passed, but that does not establish
+reliable ordering in daily use. The cause is not yet known.
+
+- Try a tiny interval between Unbound's whisper chunks instead of sending the whole
+  post in one loop. Keep the cap of 4 and one Enter per post. Choose the interval by
+  testing; a delay is a proposed mitigation, not a guarantee of ordering.
+- Keep Unbound's whisper chunks in sequence across consecutive posts too. Retain each
+  post's original target and language, history copy and delivery reporting; unsent
+  pieces must not be reported as if they were already awaiting echoes.
+- Recheck Unbound's off conditions before each delayed send. If an instance, lockdown
+  or another blocking restriction interrupts the post, stop, report it and keep the
+  text recoverable. Never resend an already submitted piece automatically.
+- Whisper only for now. Timer spacing cannot be applied to outdoor say/emote, which
+  need the original hardware event; party cadence depends on its own measurements.
+
+**Gate:** repeated 2-, 3- and 4-piece whispers to yourself and another player, comparing
+sender and receiver order and gaps. Also check consecutive posts, changing target or
+language while pieces wait, interruption by an off condition, and refusal/late-echo
+reporting. If reordering recurs, revisit the scheduling approach rather than calling
+the delay a proven fix.
+
 ## 0.5 Party
 
 Long party messages, same flow as 0.3. Party needs no key press, but uses the same
 path.
 
-- Until party's own limit is known, party sends count against the say/emote limit
-  (conservative).
+- Use the same cap of **8 chunks per Enter**, subject to the party probes. A larger
+  server allowance is not a reason to raise it; a smaller one needs a lower cap.
+- This is a per-post cap, as in 0.3, not a rolling budget. Counting recent sends,
+  typed ones included, stays in 1.1. Until measurements show otherwise, that budget
+  will treat party as sharing say/emote's allowance (a conservative assumption).
 - A party leader's own messages echo as `CHAT_MSG_PARTY_LEADER`.
 
-**Gate:** the deferred party part of check 10, then acceptance in a group. If no group
-is possible before 1.0, 1.0 ships with the conservative rule and this stage is marked
-`⏳ Partial` until the gate runs.
+**Before building:** [check 14](client-checks.md#14-party-limits), the deferred party
+part of check 10: both leadership roles, party-only and mixed bursts, and observed
+ordering, delays and recovery.
+Passed 2026-11-07, as a party member unless noted (results in
+[forever-api.md](forever-api.md#sending-chat)):
+
+- on 0.4, a long party post wasn't sent, and Unbound said so;
+- 2 party messages arrived in order as leader (`CHAT_MSG_PARTY_LEADER`) and as member
+  (`CHAT_MSG_PARTY`); the other player saw the party messages in order too;
+- 8 full-length pieces arrived in order, 255 bytes each;
+- a rested burst of 20 arrived whole, with no throttle line;
+- mixed bursts of 10 + 10 with say or emote, in both orders, arrived whole: party isn't
+  counted in say/emote's 15. Across chat types the sender's echoes came back in a
+  different order from the send order; each type kept its own order. The other player
+  was out of say range and saw only the party messages.
+
+Not run: Alt+Up after 14.1's refused post (check 15 covers it), the full-length burst
+as leader, and 14.6's second burst (recovery between cap-sized posts).
+
+**Gate:** acceptance in a group after the probes: 2-, 5- and cap-sized posts in order,
+in the picked language, both leadership roles, over-cap preservation, Alt+Up and
+ordinary chat. If no group is possible before 1.0, 1.0 ships with the conservative
+cap and this stage is marked `⏳ Partial` until the gate runs.
+
+Settled 2026-11-07: the cap is 8, and party takes say and emote's path: sent on the
+Enter, throttle lines reported the same way. Party isn't counted in say/emote's 15, so
+1.1 won't treat the two as one budget.
+
+Built 2026-11-07 as version 0.5.0 (`Util/Post.lua`, `ChatBox.lua`). Choices made while
+building:
+
+- Party chunks go out on the Enter, though party needs no key press. A throttle line
+  in the 3 s after a party burst counts for that burst, as after a say or emote.
+- There's no check that the player is in a group. Blizzard's box leaves Party mode
+  outside a group when it closes or reopens, but a typed `/p` stays Party. The gate's
+  last step shows what the client does with a long one.
+- Raid and instance chat stay unsplit. In an instance group, Blizzard switches the box
+  from Party to instance chat.
+
+The gate is [check 15](client-checks.md#15-long-party-messages).
+
+Gate run 2026-12-23, client `1.60.1.71619`. **Passed:**
+
+- as leader, posts of 2, 5 and 8 pieces; as a member, 2 and 8. Both players saw them
+  whole and in order, and the watcher showed `PARTY_LEADER` and `PARTY`. Unbound
+  stayed quiet, and Alt+Up brought each post back in Party mode;
+- a 2-piece post in the other language arrived in that language;
+- the over-cap post (9 pieces): nothing sent, Unbound named the cap of 8, and Alt+Up
+  brought it back;
+- everyday party chat, Enter on an empty box, and `/reload`;
+- the optional post outside a group: no Lua error, and Alt+Up brought it back in Party
+  mode.
+
+BugGrabber recorded nothing that session, and no `taint.log` was written.
+
+> ⏳ **Partial, 2026-12-23.** Shipped as 0.5.0, and the gate passed. Deferred: what the
+> client prints for a long party post outside a group, and how many times. Step 7 ran
+> with no error, but the message wasn't noted. It lands in a rerun of check 15.7
+> before 1.0, and the result decides whether Unbound should keep such a post unsent.
+> Divergences from the text above: none.
+
+## 0.6 Battle.net whispers
+
+Long whispers to Battle.net friends. Forever treats them as a chat type of their own,
+`BN_WHISPER`, not as whispers, so 0.4 doesn't cover them. Until this stage, Unbound
+keeps a long one unsent, as in other chat types it doesn't split.
+
+What Blizzard's UI code shows (`ChatFrameEditBox.lua`, `AccountUtil.lua`), still to be
+confirmed in game:
+
+- The target is the friend's account name (a Real ID name, or a BattleTag without the
+  number), not a character. Blizzard resolves it with `BNet_GetBNetIDAccount` and sends
+  with `C_BattleNet.SendWhisper(accountID, text)`, with no language. A name that doesn't
+  resolve prints `BN_UNABLE_TO_RESOLVE_NAME`.
+- Echoes arrive as `CHAT_MSG_BN_WHISPER_INFORM`. An offline friend gives
+  `CHAT_MSG_BN_WHISPER_PLAYER_OFFLINE`; there's also a `BN_CHAT_WHISPER_UNDELIVERABLE`
+  event.
+- Blizzard's history line for a Battle.net whisper has no slash command and no name,
+  and Unbound's copy is the same. Alt+Up in that friend's whisper window goes back to
+  the friend; in any other box the text returns without its recipient.
+
+The plan; details are settled when the stage starts:
+
+- 0.4's flow: chunks go out on the Enter with a small cap per post, set after the
+  probes, and delivery is read from the echoes. Late chunks are waited for, never
+  resent. A rolling budget stays in 1.1.
+- A kept post keeps its recipient, or Unbound says plainly how to get it back.
+- Chunks go out through `C_BattleNet.SendWhisper`, as Blizzard's do. The project rules
+  name `C_ChatInfo.SendChatMessage` as the send, so they gain a Battle.net line when
+  this stage is built.
+- If the [whisper cadence](#follow-up-quickfix-whisper-cadence) fix lands first,
+  decide whether Battle.net whispers need it too.
+
+**Before building:** a probe check with a Battle.net friend online; a Battle.net
+whisper can't go to yourself. Bytes per message, several sends from one key press, a
+bounded burst for the limit and its refusal message, whether Battle.net whispers count
+against character whispers' limit, echo timing and order on both sides, readable echo
+text, and how an offline friend is reported. Optional: a friend in another game or the
+Battle.net app, to see how links and colours arrive.
+
+**Gate:** 2-, 3- and cap-sized posts to a Battle.net friend, whole and in order; an
+over-cap post and an offline friend, with nothing lost and the text recoverable with
+its recipient; everyday Battle.net whispers and `/reload`.
 
 ## 1.0 First release
 
-What we actually use for roleplay: say, emote, party and whispers outdoors, at
-lengths that fit one burst.
+What we actually use for roleplay: say, emote, party, whispers and Battle.net whispers
+outdoors, at lengths that fit one burst.
 
-- 0.2–0.5, polished from daily use. README usage section, version 1.0.0. We tag
+- 0.2–0.6, polished from daily use. README usage section, version 1.0.0. We tag
   the release.
 
 **Gate:** a few ordinary RP sessions with no lost text, no Lua errors and no chat
@@ -286,7 +420,9 @@ trouble afterwards. Notes from these sessions decide the order of the 1.x stages
 Don't hit the limit in the first place.
 
 - Unbound counts say and emote messages over the last ~12 s, typed ones included, and
-  sends only what fits. Whispers get their own budget.
+  sends only what fits. Party isn't counted in say/emote's 15 (check 14); its own
+  budget waits for its limit and recovery to be measured. Whispers get their own
+  budget; Battle.net whispers' budget waits for 0.6's probes.
 - The fixed cap stays as an upper bound, for etiquette.
 - A post that doesn't fit right now is handled as an over-cap post in 1.0 (until 1.2).
 
@@ -361,8 +497,8 @@ during and after a boss; BugSack stays empty.
   as-is" switch, since a rejection may expose a parser bug rather than bad user
   input. Restore Blizzard's normal limits; bypass cannot make an oversized message
   valid and must not automatically resend anything.
-- Other chat types: yell, raid, instance, guild, officer, channels, Battle.net
-  whispers. Each needs its own limit and key-press check first.
+- Other chat types: yell, raid, instance, guild, officer, channels. Each needs its own
+  limit and key-press check first.
 - Whatever daily use suggests.
 
 ## Gates outside the stages
